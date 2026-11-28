@@ -112,7 +112,7 @@ def main():
   for name,header,before,after,predicate in (
    ('field extent','native64-record-runtime.h','width>(unsigned int)t->size-off','0','heap extent rejected before opcode dispatch'),
    ('field GC role','native64-record-runtime.h','if(!!(bit/8<(unsigned int)t->np&&(t->map[bit/8]&(128>>(bit%8))))!=root)error(exBounds);','','heap GC role rejected before opcode dispatch'),
-   ('field displacement','native64-record-code.h','p->s.i.s=(unsigned long)s->s>>16;','p->s.i.s=0;','exact record completion/error')):
+   ('field displacement','native64-record-code.h','p->s.i.s=(unsigned long)s->s>>16;','p->s.i.s=0;','exact Word field result')):
    for parent in parents:(w/parent).write_text((ROOT/'include'/parent).read_text())
    path=w/header;text=path.read_text();assert text.count(before)==1;path.write_text(text.replace(before,after,1));subprocess.run(command,check=True);result=subprocess.run(runner,capture_output=True,text=True,timeout=180)
    assert result.returncode==10 and predicate in result.stderr and 'Sanitizer'not in result.stderr and 'runtime error:'not in result.stderr,(name,result.returncode,result.stdout[-1000:],result.stderr[-1000:])
