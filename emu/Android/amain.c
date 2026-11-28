@@ -265,7 +265,7 @@ nofence(void)
 }
 
 
-#define AWMSTART "wm/awm /dis/wm/awmpanel-jobs.dis"
+#define AWMSTART "wm/awm /dis/wm/awmpanel-terminal.dis"
 
 /* Read bounded startup text and quote the root as one complete Plan 9 argument. */
 #ifndef DIS_NATIVE64_AWM_BOOT
@@ -275,6 +275,7 @@ loadcmdstr(char *root)
 	static const char *oldpanels[] = {
 		"wm/awm /dis/wm/awmpanel-keyboard.dis",
 		"wm/awm /dis/wm/awmpanel-history.dis",
+		"wm/awm /dis/wm/awmpanel-jobs.dis",
 	};
 	char path[MAXROOT+64], command[4096];
 	size_t bytes;
@@ -297,7 +298,7 @@ loadcmdstr(char *root)
 	/* Upgrade the previous bundled default while honoring custom startup commands. */
 	for(uint i = 0; i < nelem(oldpanels); i++)
 		if(bytes == strlen(oldpanels[i]) && strcmp(command, oldpanels[i]) == 0 &&
-		   snprintf(path, sizeof(path), "%s/dis/wm/awmpanel-jobs.dis", root) < sizeof(path) &&
+		   snprintf(path, sizeof(path), "%s/dis/wm/awmpanel-terminal.dis", root) < sizeof(path) &&
 		   access(path, R_OK) == 0)
 			return smprint("-r%q -g%dx%d " AWMSTART, root, Xsize, Ysize);
 	return smprint("-r%q -g%dx%d %s", root, Xsize, Ysize, command);

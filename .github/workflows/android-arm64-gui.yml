@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: bhgv/Inferno-OS_Android
-          ref: c669a17aaae5ae59bcabb6388ff734215924d604
+          ref: 87d725add9ed425401d9de6fee150076df8a9f6a
           path: android-app
       - name: Prepare pinned NDK and native build tools
         run: |

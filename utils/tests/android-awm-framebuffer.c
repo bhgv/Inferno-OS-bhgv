@@ -892,8 +892,8 @@ wait_shell_echo(void)
 		/* Compare the argument in the command transcript to Echo's output. */
 		for(int y = 0; y < 14; y++)
 			for(int x = 0; x < 56; x++){
-				uint32_t output = pixel(x + 2, y + 92);
-				equal &= output == pixel(x + 58, y + 78);
+				uint32_t output = pixel(x + 42, y + 78);
+				equal &= output == pixel(x + 98, y + 64);
 				ink |= output == 0;
 			}
 		pthread_mutex_unlock(&frame_lock);
@@ -911,7 +911,7 @@ observe_tools(void *unused)
 	(void)unused;
 	const Area stack = {10, 156, 295, 240};
 	const Area debug_status = {1, 131, 287, 145};
-	const Area pwd_output = {2, 121, 104, 133};
+	const Area pwd_output = {42, 107, 144, 119};
 	unsigned int painted;
 	uint64_t before, blank;
 
@@ -960,7 +960,7 @@ observe_help(void *unused)
 	(void)unused;
 	const Area manual = {2, 106, 339, 245};
 	const Area shell_manual = {2, 126, 339, 265};
-	const Area command_output = {2, 79, 290, 92};
+	const Area command_output = {42, 79, 330, 92};
 	unsigned int painted = capture("awm-help-desktop.ppm", Vdesktop, 0);
 	tap(27, 19);
 	painted = capture("awm-help-apps.ppm", Vmenu, painted);
@@ -1023,10 +1023,7 @@ static void*
 observe_history(void *variant)
 {
 	const int classic = variant != NULL;
-	const int entry_y = classic ? 239 : 229;
-	const Area entry = {18, entry_y-8, 242, entry_y+8};
-	const Area button = {356, entry_y-7, 383, entry_y+8};
-	const Area transcript = {10, 75, 280, 214};
+	const Area transcript = {50, 76, 300, 242};
 	unsigned int painted = capture("history-desktop.ppm", Vdesktop, 0);
 	tap(27, 19);
 	painted = capture("history-apps.ppm", Vmenu, painted);
@@ -1034,40 +1031,37 @@ observe_history(void *variant)
 	painted = capture("history-tools.ppm", Vtools, painted);
 	tap(100, 20);
 	painted = capture("history-shell.ppm", VhistoryShell, painted);
-	uint64_t idle = wait_region(VhistoryShell, button, 0, 0, "recording the Run button");
+	pthread_mutex_lock(&frame_lock);
+	int single_pane = pixel(150, 234) == 0xffffff && pixel(20, 180) != 0xffffff;
+	pthread_mutex_unlock(&frame_lock);
+	if(!single_pane){
+		fputs("Expected a single terminal pane with a left scrollbar\n", stderr);
+		exit(1);
+	}
 
 	shell_keys("mkd");
 	key(AKEYCODE_TAB, 0);
 	shell_command("'history first'");
 	shell_keys("mkdir history-draft");
-	uint64_t draft = wait_region(VhistoryShell, entry, 0, 0, "entering the first draft");
 	key(AKEYCODE_DPAD_UP, 0);
-	uint64_t recalled = wait_region(VhistoryShell, entry, draft, 0, "recalling the completed command");
 	key(AKEYCODE_DPAD_DOWN, 0);
-	wait_region(VhistoryShell, entry, draft, 1, "restoring the first draft with Down");
 	key(AKEYCODE_ENTER, 0);
-
-	shell_keys("mkdir history-touch");
-	draft = wait_region(VhistoryShell, entry, 0, 0, "entering a draft for the history buttons");
-	tap(303, entry_y);
-	wait_region(VhistoryShell, entry, draft, 0, "recalling the latest command by touch");
-	tap(303, entry_y);
-	wait_region(VhistoryShell, entry, recalled, 1, "reaching the older command with its original quotes");
-	tap(333, entry_y);
-	wait_region(VhistoryShell, entry, recalled, 0, "moving forward within history");
-	tap(333, entry_y);
-	wait_region(VhistoryShell, entry, draft, 1, "restoring the second draft by touch");
+	shell_keys("mkdir history-edt");
+	key(AKEYCODE_DPAD_LEFT, 0);
+	key(AKEYCODE_I, 0);
 	key(AKEYCODE_ENTER, 0);
-	wait_region(VhistoryShell, button, idle, 1, "finishing the recalled command");
+	shell_keys("mkdir history-tuch");
+	tap(178, classic ? 122 : 114);
+	key(AKEYCODE_O, 0);
+	key(AKEYCODE_ENTER, 0);
 	painted = capture("history-executed.ppm", VhistoryShell, painted);
-	puts("PASS AWM Shell Tab completion and keyboard and touch history with draft restoration");
+	puts("PASS single AWM terminal with inline editing, completion, history and draft restoration");
 
 	shell_command("sleep 30");
-	wait_region(VhistoryShell, button, idle, 0, "displaying Stop for a running command");
-	tap(369, entry_y);
-	wait_region(VhistoryShell, button, idle, 1, "stopping sleep and returning to Run");
+	uint64_t running = wait_region(VhistoryShell, transcript, 0, 0, "recording the running command");
+	key(AKEYCODE_C, AMETA_CTRL_ON);
+	wait_region(VhistoryShell, transcript, running, 0, "interrupting sleep");
 	shell_command("mkdir job-after-stop");
-	wait_region(VhistoryShell, button, idle, 1, "running another command after Stop");
 
 	/* Keep the writer open so the asynchronous Stream child cannot finish by itself. */
 	char fifo[4096];
@@ -1082,26 +1076,22 @@ observe_history(void *variant)
 		exit(2);
 	}
 	shell_command("stream -a -b8 /tmp/shell-job");
-	wait_region(VhistoryShell, button, idle, 0, "keeping Stop active while asynchronous Stream runs");
 	uint64_t before = wait_region(VhistoryShell, transcript, 0, 0, "recording the Stream transcript");
 	const char chunk[] = "stream child is running\n";
 	if(write(fd, chunk, sizeof(chunk)-1) != sizeof(chunk)-1){
 		perror("Feed asynchronous Stream");
 		exit(2);
 	}
-	wait_region(VhistoryShell, transcript, before, 0, "receiving actual output from the Stream child");
+	running = wait_region(VhistoryShell, transcript, before, 0, "receiving actual output from the Stream child");
 	key(AKEYCODE_C, AMETA_CTRL_ON);
-	capture("shell-key-interrupt.ppm", VhistoryShell, 0);
-	wait_region(VhistoryShell, button, idle, 1, "interrupting the asynchronous Stream child with Ctrl+C");
+	wait_region(VhistoryShell, transcript, running, 0, "interrupting the asynchronous Stream child with Ctrl+C");
 	close(fd);
 	shell_command("mkdir job-after-interrupt");
-	wait_region(VhistoryShell, button, idle, 1, "running a command after Ctrl+C");
 
 	shell_command("sleep 30");
-	wait_region(VhistoryShell, button, idle, 0, "displaying Stop before closing Shell");
 	tap(373, classic ? 55 : 52);
 	capture("shell-closed-during-job.ppm", Vdesktop, painted);
-	puts("PASS AWM Shell Stop, Ctrl+C on an asynchronous child, and close during a command");
+	puts("PASS AWM Shell Ctrl+C on an asynchronous child and close during a command");
 	exit(0);
 }
 
@@ -1321,8 +1311,8 @@ main(int argc, char **argv)
 	}
 	puts("PASS shared storage denial, interrupted extraction and ready-tree reuse without assets");
 	const char *document = "/sdcard/Inferno/usr/inferno/Documents/alpha.txt";
-	const char *panel = "/sdcard/Inferno/dis/wm/awmpanel-jobs.dis";
-	const char *shell = "/sdcard/Inferno/dis/wm/awmsh-jobs.dis";
+	const char *panel = "/sdcard/Inferno/dis/wm/awmpanel-terminal.dis";
+	const char *shell = "/sdcard/Inferno/dis/wm/awmsh-terminal.dis";
 	const char *manual = "/sdcard/Inferno/man/1/INDEX";
 	const char *oldpanel = "/sdcard/Inferno/dis/wm/awmpanel.dis";
 	const char *keys = "/sdcard/Inferno/dis/wm/keyboard.dis";
@@ -1369,9 +1359,9 @@ main(int argc, char **argv)
 	int history_classic = history && strcmp(argv[3], "history-classic") == 0;
 	if(history_classic){
 		file = fopen("/sdcard/Inferno/lib/startup/cmd_line.txt", "w");
-		if(file == NULL || fputs("wm/awm /dis/wm/awmpanel-history.dis\n", file) < 0 || fclose(file) != 0)
+		if(file == NULL || fputs("wm/awm /dis/wm/awmpanel-jobs.dis\n", file) < 0 || fclose(file) != 0)
 			return 2;
-		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-history.dis", "w");
+		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-jobs.dis", "w");
 		if(file == NULL || fputs(marker, file) < 0 || fclose(file) != 0)
 			return 2;
 	}

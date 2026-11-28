@@ -34,14 +34,14 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		raise "fail:cannot isolate Shell";
 	sys->chdir("/usr/inferno");
 	tkclient->init();
-	(top, title) := tkclient->toplevel(ctxt, "", "Shell", Tkclient->Hide);
+	(top, title) := tkclient->toplevel(ctxt, "", "Shell", Tkclient->Appl);
 	action := chan of string;
 	tk->namechan(top, action, "shell");
 	widgets(top);
-	append(top, "Inferno shell. Type help for commands.\n");
+	prompt(top);
 	tkclient->startinput(top, "ptr" :: "kbd" :: nil);
 	tkclient->onscreen(top, "place");
-	cmd(top, "focus .input.line; update");
+	cmd(top, "focus .ft.t; update");
 
 	wm := top.ctxt;
 	wreq := top.wreq;
@@ -57,85 +57,170 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	next := 0;
 	count := 0;
 	offset := 0;
-	draft: string;
-	for(;;) alt {
-	p := <-wm.ptr =>
-		if(p != nil)
-			tk->pointer(top, *p);
-	key := <-wm.kbd =>
-		if(key == 3 && running){
-			if(stopping == Nointerrupt)
-				stopping = interrupt(top, control);
-		}else if(!closing)
-			tk->keyboard(top, key);
-	s := <-wm.ctl or s = <-wreq or s = <-title =>
-		if(s == "exit"){
-			if(!running)
-				return;
-			closing = 1;
-			if(stopping == Nointerrupt)
-				stopping = interrupt(top, control);
-		}else if(s != nil)
-			tkclient->wmctl(top, s);
-	pid := <-started =>
-		path := "/prog/" + string pid + "/ctl";
-		control = sys->open(path, Sys->OWRITE);
-		if(control != nil){
-			if(stopping == Pendinginterrupt)
-				stopping = interrupt(top, control);
-			if(!closing && stopping == Nointerrupt)
-				cmd(top, ".input.go configure -state normal; update");
+	draft, line: string;
+	cursor := 0;
+	for(;;){
+		a: string;
+		alt {
+			p := <-wm.ptr =>
+				if(p != nil){
+					tk->pointer(top, *p);
+					if(!running && (p.buttons & 1) != 0 &&
+					   tk->cmd(top, ".ft.t compare insert >= input") == "1"){
+						prefix := tk->cmd(top, ".ft.t get input insert");
+						cursor = len prefix;
+						if(cursor > len line)
+							cursor = len line;
+					}
+				}
+			key := <-wm.kbd =>
+				if(key == 3){
+					if(running)
+						a = "stop";
+					else
+						a = "snarf";
+				}else if(!running){
+					before := cursor;
+					case key {
+					'\n' or '\r' => a = "run";
+					'\t' => a = "complete";
+					Keyboard->Up => a = "older";
+					Keyboard->Down => a = "newer";
+					Keyboard->Left =>
+						if(cursor > 0)
+							cursor--;
+					Keyboard->Right =>
+						if(cursor < len line)
+							cursor++;
+					Keyboard->Home or 1 => cursor = 0;
+					Keyboard->End or 5 => cursor = len line;
+					'\b' =>
+						if(cursor > 0){
+							left := line[:cursor-1];
+							right := line[cursor:];
+							line = left + right;
+							cursor--;
+						}
+					Keyboard->Del =>
+						if(cursor < len line){
+							left := line[:cursor];
+							right := line[cursor+1:];
+							line = left + right;
+							a = "redraw";
+						}
+					21 =>
+						line = nil;
+						cursor = 0;
+						a = "redraw";
+					22 => a = "paste";
+					* =>
+						if(key >= ' ' && key != 127 &&
+						   (key < Keyboard->Spec || key >= Keyboard->Spec+16r300)){
+							left := line[:cursor];
+							left[len left] = key;
+							right := line[cursor:];
+							line = left + right;
+							cursor++;
+						}
+					}
+					if(cursor != before)
+						a = "redraw";
+				}
+			s := <-wm.ctl or s = <-wreq or s = <-title =>
+				if(s == "exit"){
+					if(!running)
+						return;
+					closing = 1;
+					if(stopping == Nointerrupt)
+						stopping = interrupt(top, control);
+				}else if(s != nil)
+					tkclient->wmctl(top, s);
+			pid := <-started =>
+				path := "/prog/" + string pid + "/ctl";
+				control = sys->open(path, Sys->OWRITE);
+				if(control != nil && stopping == Pendinginterrupt)
+					stopping = interrupt(top, control);
+			chunk := <-output =>
+				append(top, chunk);
+			finished := <-done =>
+				release <-= 1;
+				release = nil;
+				control = nil;
+				if(closing)
+					return;
+				running = 0;
+				if(stopping == Interrupted)
+					append(top, "Interrupted.\n");
+				else if(finished != nil)
+					append(top, finished);
+				stopping = Nointerrupt;
+				prompt(top);
+			a = <-action =>
+				;
 		}
-	chunk := <-output =>
-		append(top, chunk);
-	finished := <-done =>
-		release <-= 1;
-		release = nil;
-		control = nil;
-		if(closing)
-			return;
-		running = 0;
-		if(stopping == Interrupted)
-			append(top, "Interrupted.\n");
-		else if(finished != nil)
-			append(top, finished);
-		stopping = Nointerrupt;
-		cmd(top, ".input.line configure -state normal; " +
-			".input.go configure -text Run -state normal -command {send shell run}; focus .input.line; update");
-	a := <-action =>
-		if(a == "stop" && running && stopping == Nointerrupt){
+		if(a == "stop" && running && stopping == Nointerrupt)
 			stopping = interrupt(top, control);
-			break;
+		if(a == "snarf"){
+			selected := tk->cmd(top, ".ft.t tag ranges sel");
+			if(selected != nil){
+				text := tk->cmd(top, ".ft.t get sel.first sel.last");
+				tkclient->snarfput(text);
+			}
 		}
-		if(running)
-			break;
+		if(a == nil || running)
+			continue;
+		if(a == "redraw"){
+			showline(top, line, cursor);
+			continue;
+		}
+		if(a == "paste"){
+			text := tkclient->snarfget();
+			for(i := 0; i < len text; i++)
+				if(text[i] == '\n' || text[i] == '\r')
+					text[i] = ' ';
+			left := line[:cursor];
+			right := line[cursor:];
+			line = left + text + right;
+			cursor += len text;
+			showline(top, line, cursor);
+			continue;
+		}
 		if(a == "complete"){
-			complete(top);
-			break;
+			line = complete(top, line);
+			cursor = len line;
+			showline(top, line, cursor);
+			continue;
 		}
 		if(a == "older" || a == "newer"){
 			if(a == "older" && offset < count){
 				if(offset == 0)
-					draft = tk->cmd(top, ".input.line get");
+					draft = line;
 				offset++;
 			}else if(a == "newer" && offset > 0)
 				offset--;
 			else
-				break;
-			recall := draft;
+				continue;
+			line = draft;
 			if(offset > 0){
 				slot := (next + Historysize - offset) % Historysize;
-				recall = history[slot];
+				line = history[slot];
 			}
-			setline(top, recall);
-			break;
+			cursor = len line;
+			showline(top, line, cursor);
+			continue;
 		}
 		if(a != "run")
-			break;
-		line := tk->cmd(top, ".input.line get");
+			continue;
 		args := str->unquoted(line);
-		if(args == nil)
-			break;
+		append(top, "\n");
+		if(args == nil){
+			line = nil;
+			cursor = 0;
+			offset = 0;
+			draft = nil;
+			prompt(top);
+			continue;
+		}
 		last := (next + Historysize - 1) % Historysize;
 		previous := history[last];
 		if(count == 0 || previous != line){
@@ -146,9 +231,8 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		}
 		offset = 0;
 		draft = nil;
-		cmd(top, ".input.line delete 0 end");
-		prompt := "; " + line + "\n";
-		append(top, prompt);
+		line = nil;
+		cursor = 0;
 		builtin := hd args;
 		if(builtin == "cd"){
 			path := "/usr/inferno";
@@ -158,11 +242,13 @@ init(ctxt: ref Draw->Context, nil: list of string)
 				err := sys->sprint("cd: %r\n");
 				append(top, err);
 			}
-			break;
+			prompt(top);
+			continue;
 		}
 		if(builtin == "clear"){
-			cmd(top, ".view.t configure -state normal; .view.t delete 1.0 end; .view.t configure -state disabled; update");
-			break;
+			cmd(top, ".ft.t delete 1.0 end");
+			prompt(top);
+			continue;
 		}
 		if(builtin == "exit"){
 			tkclient->wmctl(top, "exit");
@@ -174,26 +260,26 @@ init(ctxt: ref Draw->Context, nil: list of string)
 			else{
 				usage := "Built in: cd [dir], ls [dir], clear, help [topic], exit\n" +
 					"Inferno commands: " + Awmcommands + "\n" +
-					"Tab completes a command name. Up/Down and < > recall commands.\n" +
-					"Stop or Ctrl+C interrupts the running command.\n" +
+					"Tab completes a command name. Up/Down recall commands.\n" +
+					"Ctrl+C or interrupt in the menu stops the running command.\n" +
 					"Use single quotes around arguments with spaces.\n";
 				append(top, usage);
 			}
-			break;
+			prompt(top);
+			continue;
 		}
 		pipes := array[2] of ref Sys->FD;
 		if(sys->pipe(pipes) < 0){
 			err := sys->sprint("pipe: %r\n");
 			append(top, err);
-			break;
+			prompt(top);
+			continue;
 		}
 		reader := pipes[0];
 		writer := pipes[1];
 		status := chan[1] of string;
 		release = chan[1] of int;
 		running = 1;
-		cmd(top, ".input.line configure -state disabled; " +
-			".input.go configure -text Stop -state disabled -command {send shell stop}; update");
 		spawn supervise(ctxt, args, writer, started, release, status);
 		spawn display(reader, output, status, done);
 		pipes = nil;
@@ -211,42 +297,42 @@ manual(ctxt: ref Draw->Context, args: list of string)
 
 widgets(top: ref Tk->Toplevel)
 {
-	cmd(top, "frame .view; pack .view -fill both -expand 1");
-	cmd(top, "text .view.t -width 348 -height 154 -bg white -state disabled -wrap word -yscrollcommand {.view.s set}");
-	cmd(top, "scrollbar .view.s -command {.view.t yview}");
-	cmd(top, "pack .view.s -side right -fill y; pack .view.t -fill both -expand 1");
-	cmd(top, "frame .input; pack .input -fill x");
-	cmd(top, "label .input.prompt -text {;}");
-	cmd(top, "entry .input.line -width 210");
-	cmd(top, "button .input.older -text {<} -width 24 -command {send shell older}");
-	cmd(top, "button .input.newer -text {>} -width 24 -command {send shell newer}");
-	cmd(top, "button .input.go -text Run -command {send shell run}");
-	cmd(top, "pack .input.prompt -side left -padx 4");
-	cmd(top, "pack .input.go .input.newer .input.older -side right -padx 3 -ipady 5");
-	cmd(top, "pack .input.line -side left -expand 1 -fill x");
-	cmd(top, "bind .input.line <Key-\n> {send shell run}");
-	cmd(top, "bind .input.line {<Key-\t>} {send shell complete}");
-	up := sys->sprint("bind .input.line <Key-%c> {send shell older}", Keyboard->Up);
-	down := sys->sprint("bind .input.line <Key-%c> {send shell newer}", Keyboard->Down);
-	cmd(top, up);
-	cmd(top, down);
+	cmd(top, "menu .m");
+	cmd(top, ".m add command -text paste -command {send shell paste}");
+	cmd(top, ".m add command -text snarf -command {send shell snarf}");
+	cmd(top, ".m add command -text interrupt -command {send shell stop}");
+	cmd(top, "frame .ft; pack .ft -fill both -expand 1");
+	cmd(top, "text .ft.t -width 350 -height 210 -bd 1 -relief flat -bg white " +
+		"-selectforeground black -selectbackground #CCCCCC -yscrollcommand {.ft.scroll set}");
+	cmd(top, ".ft.t tag configure sel -relief flat");
+	cmd(top, "scrollbar .ft.scroll -command {.ft.t yview}");
+	cmd(top, "pack .ft.scroll -side left -fill y; pack .ft.t -fill both -expand 1");
+	cmd(top, "bind .ft.t <Button-2> {.m post %X %Y}");
+	cmd(top, "bind .ft.t <Button-3> {.m post %X %Y}");
 }
 
-setline(top: ref Tk->Toplevel, line: string)
+prompt(top: ref Tk->Toplevel)
 {
-	cmd(top, ".input.line delete 0 end");
+	append(top, "; ");
+	cmd(top, ".ft.t mark set input end; .ft.t mark gravity input left; .ft.t mark set insert end; update");
+}
+
+showline(top: ref Tk->Toplevel, line: string, cursor: int)
+{
+	cmd(top, ".ft.t delete input end");
 	if(line != nil){
-		command := ".input.line insert 0 '" + line;
+		command := ".ft.t insert end '" + line;
 		cmd(top, command);
 	}
-	cmd(top, ".input.line icursor end; focus .input.line; update");
+	pos := len line - cursor;
+	command := ".ft.t mark set insert end-" + string pos + "chars; .ft.t see insert; update";
+	cmd(top, command);
 }
 
-complete(top: ref Tk->Toplevel)
+complete(top: ref Tk->Toplevel, line: string): string
 {
-	line := tk->cmd(top, ".input.line get");
 	if(line == nil)
-		return;
+		return line;
 	(nil, names) := sys->tokenize(Shellcommands, " ");
 	count := 0;
 	common := "";
@@ -270,15 +356,16 @@ complete(top: ref Tk->Toplevel)
 		}
 		count++;
 	}
-	if(count == 1){
-		replacement := common + " ";
-		setline(top, replacement);
-	}else if(len common > len line)
-		setline(top, common);
-	else if(count > 1){
-		listing := choices + "\n";
+	if(count == 1)
+		return common + " ";
+	if(len common > len line)
+		return common;
+	if(count > 1){
+		listing := "\n" + choices + "\n";
 		append(top, listing);
+		prompt(top);
 	}
+	return line;
 }
 
 interrupt(top: ref Tk->Toplevel, control: ref Sys->FD): int
@@ -291,7 +378,6 @@ interrupt(top: ref Tk->Toplevel, control: ref Sys->FD): int
 		append(top, err);
 		return Nointerrupt;
 	}
-	cmd(top, ".input.go configure -state disabled; update");
 	return Interrupted;
 }
 
@@ -405,10 +491,9 @@ display(reader: ref Sys->FD, output, status, done: chan of string)
 
 append(top: ref Tk->Toplevel, text: string)
 {
-	cmd(top, ".view.t configure -state normal");
-	command := ".view.t insert end '" + text;
+	command := ".ft.t insert end '" + text;
 	cmd(top, command);
-	cmd(top, ".view.t configure -state disabled; .view.t see end; update");
+	cmd(top, ".ft.t see end; update");
 }
 
 cmd(top: ref Tk->Toplevel, command: string)
