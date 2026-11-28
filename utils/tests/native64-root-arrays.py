@@ -5,14 +5,15 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 BASE=runpy.run_path(str(ROOT/'utils/tests/native64-image-arrays.py'));G,CMD,E=BASE['G'],BASE['CMD'],BASE['E']
 KINDS=('string','list of string','array of byte','ref Box','chan of int','Rootarrays')
-PREFIX='Box:adt{v:int;};'
+PREFIX='Box:adt{v:int;};Boxword:adt{item:ref Box;count:int;};'
 DECL='Rootarrays:module{'+''.join(name+str(k)+':fn(n,i:int,x:'+ty+'):'+('array of '+ty if name=='slice'else ty)+';'for k,ty in enumerate(KINDS)for name in('run','slice'))+'};'
 SOURCE='implement Rootarrays;'+PREFIX+DECL+'fail:int;'
 for k,ty in enumerate(KINDS):
  SOURCE+='saved'+str(k)+':array of '+ty+';old'+str(k)+',out'+str(k)+':'+ty+';'
 for k,ty in enumerate(KINDS):
  tag=str(k);start='a:=array[n]of '+ty+';saved'+tag+'=a;if(fail)raise "arrayfault";a[i]=nil;a[i]=x;'
- SOURCE+='run'+tag+'(n,i:int,x:'+ty+'):'+ty+'{'+start+'a[i]=old'+tag+';a[i]=x;b:=array[n]of '+ty+';b[0:]=a;v:=b[i];b[i]=v;saved'+tag+'=b;if(b[i]==nil)out'+tag+'=nil;else out'+tag+'=b[i];return saved'+tag+'[i];}'
+ item='pair:=Boxword(b[i],n);v:=pair.item;' if k==3 else 'v:=b[i];'
+ SOURCE+='run'+tag+'(n,i:int,x:'+ty+'):'+ty+'{'+start+'a[i]=old'+tag+';a[i]=x;b:=array[n]of '+ty+';b[0:]=a;'+item+'b[i]=v;saved'+tag+'=b;if(b[i]==nil)out'+tag+'=nil;else out'+tag+'=b[i];return saved'+tag+'[i];}'
  SOURCE+='slice'+tag+'(n,i:int,x:'+ty+'):array of '+ty+'{'+start+'return saved'+tag+'[i:];}'
 
 def generate(limbo,w):

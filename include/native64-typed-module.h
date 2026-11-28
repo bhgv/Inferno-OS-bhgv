@@ -459,7 +459,7 @@ native64modulelistpreps(const Native64ModuleSpec*s,const Native64ModuleFunction*
    bytes=request->bytes;mapbytes=request->mapbytes;argmap=request->map;
   }else{
    const Native64ModuleFunction *child;
-   if(i!=site->first+1||f->code[site->end].op!=ICALL||site->target>=s->nfunctions)return 0;
+   if(f->code[site->end].op!=ICALL||site->target>=s->nfunctions)return 0;
    child=s->functions+site->target;
    bytes=child->bytes;mapbytes=child->mapbytes;argmap=child->map;
   }
@@ -1121,7 +1121,7 @@ native64modulecheck(const Native64ModuleSpec *s,unsigned int *instructions,unsig
                 if(roots[k]!=!!(map[bit/8]&(0x80>>(bit%8))))return 0;
             }
         }
-        for(j=0;j<f->count;j++)if(f->code[j].op==IRAISE){
+        for(j=0;j<f->count;j++)if(f->code[j].op==IRAISE&&f->code[j].returned!=Native64TypedRecord){
             step=f->code+j;at=USRC(step->mode);
             if(UDST(step->mode)!=AXXX || (step->mode&ARM)!=AXNON || step->m || step->d || step->returned ||
                !native64typedrootoperand(at,step->s,f->bytes,s->databytes))return 0;

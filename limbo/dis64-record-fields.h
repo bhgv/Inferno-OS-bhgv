@@ -296,6 +296,13 @@ typedrecordinst(Inst*original,Dis64TypedBody*p,unsigned int pc,unsigned int stop
   op=op==IBLTW?IBGTW:op==IBLEW?IBGEW:op==IBGTW?IBLTW:op==IBGEW?IBLEW:op;
  }
  a=typedrecordvalue(&in->s,in->sm);
+ if(op==IRAISE){
+  if(!a||a->kind!=Tstring||in->mm!=Anone||in->dm!=Anone||in->branch||
+     !typedrecordowner(&in->s,in->sm)||!typedrecordlayoutoperand(in->sm,&in->s,1,p,&src,&sm)||
+     !typedrecordregister(p,pc,0,typedfieldowner(&in->s)->tof))return 0;
+  p->code[pc]=(Dis64Instruction){IRAISE,SRC(sm)|DST(AXXX),0,src,0};
+  p->returns[pc]=Native64TypedRecord;return 1;
+ }
  if(branch&&(op==IBEQW||op==IBNEW)&&a&&typedmanagedkind(a->kind))op=a->kind==Tstring?(op==IBEQW?IBEQC:IBNEC):(op==IBEQW?IBEQL:IBNEL);
  if(!native64recordshape(op,w,r)||
     !(typedrecordoperand(in->sm,&in->s,r[0],p,&src,&sm)||
@@ -303,7 +310,8 @@ typedrecordinst(Inst*original,Dis64TypedBody*p,unsigned int pc,unsigned int stop
  if(op==IADDC&&(!a||a->kind!=Tstring))return 0;
  if(op==ICVTWC){
   b=typedrecordvalue(&in->d,in->dm);
-  if((sm&AIND)||(in->dm!=Afpind&&in->dm!=Ampind)||!b||b->kind!=Tstring)return 0;
+  if(!b||b->kind!=Tstring||(sm&AIND?(!a||a->kind!=Tint||(in->dm!=Afp&&in->dm!=Amp)):
+     (in->dm!=Afpind&&in->dm!=Ampind)))return 0;
  }
  if(op==IINDC||op==ILENC||op==ICVTCW){if(!a||a->kind!=Tstring)return 0;}
  if(op==ILENA&&(!a||a->kind!=Tarray))return 0;

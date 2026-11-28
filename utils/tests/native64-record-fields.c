@@ -39,10 +39,10 @@ static void runfield(uint method,int jit,int quantum,WORD n,uint profile)
 {
  Native64ModuleOwner owner={0};Module*m;Modlink*ml;Import request[2]={{0}};Type*t;uchar map[]=Records_Record_map,*root;Records_Record*r,*input;
  void*values[6],*old[6],*args[6],*v,*marker;Prog*p;uint j,steps,fn=record_functions[method];int done,refs,size,mask,np,get=method>=1&&method<=6,clear=method==7;WORD word,mark=0x12345678;
- const char*failure=profile==4?exNilref:profile>=5?exBounds:"";
+ const char*failure=profile==4?exNilref:profile==5||profile==6?exBounds:profile==7?"fail:field":"";
  require(native64typedmodule(&full_spec,jit,&owner));t=dtype(freeheap,sizeof(*r),map,sizeof(map));require(t!=nil);current=r=H2D(Records_Record*,heapz(t));
  input=profile==4?H:r;
- for(j=0;j<6;j++){values[j]=profile==2&&j==1?newstring(0):object(j);old[j]=object(j);args[j]=profile==1?H:values[j];v=profile==3?args[j]:old[j];if(v!=H)D2H(v)->ref++;memmove((uchar*)r+fields[j],&v,8);}
+ for(j=0;j<6;j++){values[j]=profile==2&&j==1?newstring(0):object(j);old[j]=profile==7&&j==1?c2string("fail:field",10):object(j);args[j]=profile==1?H:values[j];v=profile==3?args[j]:old[j];if(v!=H)D2H(v)->ref++;memmove((uchar*)r+fields[j],&v,8);}
  r->pad=0x31415926;r->inner.number=-9;r->left=17;r->right=-7;r->ending=-31;
  memset((uchar*)r+4,0x5a,4);memset((uchar*)r+offsetof(Records_Record,inner.number)+4,0x5a,4);memset((uchar*)r+offsetof(Records_Record,ending)+4,0x5a,4);
  marker=object(get?method-1:0);request[0].name=(char*)full_functions[fn].name;memmove(&request[0].sig,&full_functions[fn].signature,4);owner.module->ref++;ml=linkmod(owner.module,request,1);require(ml!=H&&ml!=nil);
@@ -54,9 +54,13 @@ static void runfield(uint method,int jit,int quantum,WORD n,uint profile)
  size=t->size;mask=t->map[0];np=t->np;if(profile==5){t->size=offsetof(Records_Record,inner.number);t->np=1;}if(profile==6)t->map[0]|=0x40;
  fieldcalls=0;p->quanta=quantum;for(steps=0;steps<10000;steps++){done=kprotect(executeprocess,p);if(!done)break;}
  t->size=size;t->map[0]=mask;t->np=np;
- if(profile>=5)hcheck(fieldcalls==0,profile==5?"heap extent rejected before opcode dispatch":"heap GC role rejected before opcode dispatch");
+ if(profile==5||profile==6)hcheck(fieldcalls==0,profile==5?"heap extent rejected before opcode dispatch":"heap GC role rejected before opcode dispatch");
  if(steps>=10000||strcmp(worker.env->errstr,failure))fprintf(stderr,"field method=%u jit=%d q=%d n=%d profile=%u error=%s expected=%s\n",method,jit,quantum,n,profile,worker.env->errstr,failure);
  hcheck(steps<10000&&!strcmp(worker.env->errstr,failure),"exact record completion/error");
+ if(profile==7){
+  hcheck(p->exval==old[1]&&D2H(old[1])->ref==3,"field exception retained once");
+  hcheck(!handler(worker.env->errstr)&&p->exval==H&&D2H(old[1])->ref==2,"unhandled field exception released");
+ }
  for(j=0;j<4;j++)hcheck(((uchar*)r)[4+j]==0x5a&&((uchar*)r)[offsetof(Records_Record,inner.number)+4+j]==0x5a&&((uchar*)r)[offsetof(Records_Record,ending)+4+j]==0x5a,"four-byte field padding guards");
  for(j=124;j<128;j++)hcheck(root[j]==0x5a,"argument guard");for(j=get?144:140;j<176;j++)hcheck(root[j]==0x5a,"result/caller guard");
  if(get){memmove(&v,root+136,8);hcheck(v==(*failure?marker:args[method-1]),"exact managed field result");}
@@ -134,8 +138,11 @@ int main(void)
  rootpgrp.r.ref=rootfgrp.r.ref=rootegrp.r.ref=1;worker.defenv.pgrp=&rootpgrp;worker.defenv.fgrp=&rootfgrp;worker.defenv.egrp=&rootegrp;worker.defenv.errstr=worker.defenv.errbuf0;worker.defenv.syserrstr=worker.defenv.errbuf1;worker.env=&worker.defenv;worker.type=Interp;Tarray.free=freearray;Tarray.size=sizeof(Array);Tstring.free=freeheap;require(dis64selectlaunch("dis64-calls"));
  RECORD_HANDLERS
  optab[IMOVW]=fieldword;optab[IMOVP]=actual_movp;optab[ILENA]=actual_lena;optab[ILENC]=actual_lenc;optab[ILENL]=actual_lenl;optab[IINDC]=actual_indc;optab[IBEQC]=actual_beqc;optab[IBNEC]=actual_bnec;
+ optab[ICVTWC]=actual_cvtwc;optab[IRAISE]=actual_iraise;
  hcheck(limbo_native64_Records_layout(),"natural C nested geometry");refusals();construction();
  for(method=0;method<9;method++)for(jit=0;jit<2;jit++)for(q=0;q<3;q++)for(k=0;k<nelem(values);k++)for(profile=0;profile<7;profile++){runfield(method,jit,quanta[q],values[k],profile);total++;}
+ for(jit=0;jit<2;jit++)for(q=0;q<3;q++)runfield(0,jit,quanta[q],911,7);
+ puts("PASS record Word-to-String conversion and field exception in C/JIT");
  printf("PASS generic record fields: %u C/JIT cases, nested FP/MP fields, six root results, Word arithmetic, nil/alias/empty String, Unicode, actual heap size/GC roles, guards, exact ownership and complete retirement\n",total);
  current=nil;hcheck(limbo_native64_Lexer_layout(),"original lexer natural C layout");
  for(jit=0;jit<2;jit++)for(q=0;q<3;q++)for(k=0;k<nelem(values);k++)for(profile=0;profile<4;profile++)for(b=0;b<3;b++)for(file=0;file<2;file++){lexcase(jit,quanta[q],values[k],profile,lengths[b],file);lexers++;}

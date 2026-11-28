@@ -302,8 +302,8 @@ typedclientintlist(Inst*in,Decl*fn,Dis64TypedBody*p,Dis64Instruction*out,uchar*r
  *out=(Dis64Instruction){in->op,SRC(sm)|DST(dm),0,source,destination};return 1;
 }
 
-/* One bounded nil -> String cons chain in a local root, then its argument
- * store. Keep the pending frame rooted through all intervening allocations. */
+/* A bounded nil -> String or Word cons chain in a local root, then its
+ * argument store. Keep the pending frame rooted through all allocations. */
 static int
 typedexternalstringlist(TypedMulti*c,Dis64TypedBody*p,Inst*frame,unsigned int end,unsigned int*at)
 {
@@ -691,7 +691,7 @@ typedrootarrayindex(Inst*in,Inst*use,Dis64TypedBody*p,unsigned int pc)
   if(!tequal(p->resulttype,element))return typedfail(p,"root-array-result-type");
   p->code[pc+1]=(Dis64Instruction){IMOVP,SRC(AFP|AIND)|DST(AFP|AIND),0,48,32};p->returns[pc+1]=111;return 1;
  }
- a=read?&use->d:&use->s;other=typedloadvaluetype(a);
+ a=read?&use->d:&use->s;other=typedrecordvalue(a,read?use->dm:use->sm);
  if(!typedoperand(read?use->dm:use->sm,a,TypedRoot,0,0,p,&value,&vm,&actual) || (actual!=Tany && (!other || !tequal(other,element))))return typedfail(p,"root-array-element-type");
  p->code[pc+1]=(Dis64Instruction){IMOVP,read?SRC(AFP|AIND)|DST(vm):SRC(vm)|DST(AFP|AIND),0,read?48:value,read?value:48};p->returns[pc+1]=255;return 1;}
 /* Borrow one element of the shell's builtin table for the adjacent mapped copy. */
@@ -1641,8 +1641,9 @@ typedmultisite(TypedMulti *c,Dis64TypedBody *p,unsigned int pc,unsigned int stop
                !typedwordchoice(c,p,frame,end+1,&at,arg->offset,offset))return 0;
             continue;
         }
-        if(c->loads&&!spawning&&at==pc+1&&kind==Tlist&&arg->ty->tof&&
-           (arg->ty->tof->kind==Tstring||arg->ty->tof->kind==Tint)&&in->op==IMOVP&&in->dm==Afp){
+        if(c->loads&&!spawning&&kind==Tlist&&arg->ty->tof&&
+           (arg->ty->tof->kind==Tstring||arg->ty->tof->kind==Tint)&&in->op==IMOVP&&in->dm==Afp&&
+           at+1<end&&c->instructions[at+1]->op==(arg->ty->tof->kind==Tint?ICONSW:ICONSP)){
             Type *list=typedloadvaluetype(&in->d);
             if(!list||!tequal(arg->ty,list)||
                !typedexternalstringlist(c,p,frame,end,&at))

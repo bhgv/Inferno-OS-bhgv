@@ -354,10 +354,12 @@ def record_field(o,c,pc,maps,row):
     assert mode==o['mode']
     owners={side:tree for at,side,tree in row['record_owners']if at==pc};assert owners and len(owners)==sum(at==pc for at,_,_ in row['record_owners'])
     rootops=(OPCODES['IMOVP'],OPCODES['IADDC'],OPCODES['IBEQL'],OPCODES['IBNEL'],OPCODES['IBEQC'],OPCODES['IBNEC'])
-    sourceops=(OPCODES['IINDC'],OPCODES['ILENC'],OPCODES['ILENA'],OPCODES['ILENL'],OPCODES['ICVTCW'],OPCODES['ICASEC'])
+    sourceops=(OPCODES['IINDC'],OPCODES['ILENC'],OPCODES['ILENA'],OPCODES['ILENL'],OPCODES['ICVTCW'],OPCODES['ICASEC'],RAISE)
     widths=[8,8]if op in rootops else[8,4]if op in sourceops else[4,8]if op in(OPCODES['ICVTWC'],OPCODES['ICONSW'])else[4,4]
     kinds=[]
     for side,wire,value,addr,width in((0,mode>>3&7,s,o['s'],widths[0]),(1,mode&7,d,o['d'],widths[1])):
+        if side==1 and op==RAISE:
+            assert wire==3 and value==0 and addr is None and side not in owners;continue
         if side==1 and op in BRANCHES:
             assert wire==2 and value==addr[0]-row['first']and side not in owners;continue
         if wire in(4,5):
@@ -586,7 +588,7 @@ def verify(data,r,imports,loads=False,rows=None):
                     [cons['op'],9,im,0,sl,178], [41,13,sl,0,arg[0],64], [41,1,nl,0,im,178], [41,1,nl,0,sl,178]]
                 at+=6;continue
             if loads and r['code'][at][5]==112:
-                assert arg[1:]==[10,4,8] and at==first+1
+                assert arg[1:]==[10,4,8]
                 at,listclear=list_constructor(original,r['code'],at,end,maps,r)
                 o=original[at]
             if loads and r['code'][at][5]==38 and original[end]['op']==OPCODES['ISPAWN']:

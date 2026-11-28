@@ -20,6 +20,8 @@ for name in NAMES:
  body+='if('+field('inner.link')+'!=nil)'+field('left')+'++;if('+field('inner.text')+'==nil)'+field('right')+'=29;'
  body+='out='+field('inner.link')+';lens=len '+field('inner.text')+';lena=len '+field('ary')+';lenl=len '+field('seq')+';first=-1;if(lens>0)first='+field('inner.text')+'[0];'
  body+='return '+field(FIELDS[int(name[-1])]if name.startswith('get')else'inner.number')+';'
+ if name=='run':
+  body='formatted := string r.inner.number;if(formatted!="-9")return -111;if(n==911)raise r.inner.text;'+body
  SOURCE+=name+'('+ARGS+'):'+(KINDS[int(name[-1])]if name.startswith('get')else'int')+'{'+body+'}'
 
 def generate(limbo,w):
@@ -84,6 +86,15 @@ def unit():
  extract=CMD['NS']['S']['FILES']['FILES']['function'];vm=(ROOT/'libinterp/xec.c').read_text()
  for name in('static void\nbranchstring(','OP(beqc)','OP(bnec)'):src+='\n'+extract(vm,name)
  src+='\n'+extract((ROOT/'libinterp/string.c').read_text(),'OP(indc)')
+ src+='\n'+extract((ROOT/'libinterp/string.c').read_text(),'OP(cvtwc)')
+ src+='''\n#include <stdarg.h>
+int sprint(char *out, char *fmt, ...)
+{
+ va_list args;int n;
+ va_start(args,fmt);n=vsprintf(out,fmt,args);va_end(args);
+ return n;
+}
+'''
  at=src.index(' optab[IMOVW]=countmovw;');handlers=src[at:src.index(' require(prepare64calls(',at)]
  return src+'\n#line 1 "native64-record-fields.c"\n'+(ROOT/'utils/tests/native64-record-fields.c').read_text().replace('RECORD_HANDLERS',handlers)
 

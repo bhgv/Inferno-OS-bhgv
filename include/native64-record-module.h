@@ -99,7 +99,7 @@ native64modulerecordfields(const Native64ModuleSpec*s,const Native64ModuleFuncti
   }else if(v->returned!=Native64TypedRecord)continue;
   if(!native64typedrecord(v,f->bytes,s->databytes)||!native64recordshape(v->op,w,r)||(native64typedbranch(v->op)&&(unsigned long)v->d>=f->count))return 0;
   for(k=0;k<3;k++){
-   if(k==1&&native64typedbranch(v->op))continue;if(k==2&&(v->mode&ARM)==AXNON)continue;
+   if(k==1&&(native64typedbranch(v->op)||v->op==IRAISE))continue;if(k==2&&(v->mode&ARM)==AXNON)continue;
    mode=k==0?USRC(v->mode):k==1?UDST(v->mode):(v->mode&ARM)==AXIMM?AIMM:(v->mode&ARM)==AXINF?AFP:AMP;
    off=k==0?v->s:k==1?v->d:v->m;if(mode==AIMM)continue;
    if(k==1&&mode==(AFP|AIND)&&off==32){if(f->resultcontract)return 0;continue;}
