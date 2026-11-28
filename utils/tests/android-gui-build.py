@@ -118,16 +118,27 @@ def test_awm_framebuffer(llvm, runner, archives, assets, app, build, env, logs, 
                  'job-after-stop', 'job-after-interrupt'):
         if not (installed/'usr/inferno'/name).is_dir():
             raise RuntimeError(f'Shell did not execute mkdir for {name!r}')
-    if abi == 'armeabi-v7a':
-        if (installed/'dis/wm/awmpanel-jobs.dis').read_bytes() != b'Previous AWM panel':
-            raise RuntimeError('The ARMv7 migration overwrote the previous panel')
-        if (installed/'lib/startup/cmd_line.txt').read_bytes() != b'wm/awm /dis/wm/awmpanel-jobs.dis\n':
-            raise RuntimeError('The ARMv7 migration overwrote the previous startup file')
     files = build/'sdcard'
     files.mkdir()
     if abi == 'armeabi-v7a':
+        custom_startup = b'-g640x480 wm/awm /dis/wm/awmpanel-terminal.dis\n'
+        if (installed/'lib/startup/cmd_line.txt').read_bytes() != custom_startup:
+            raise RuntimeError('The ARMv7 migration overwrote a custom startup file')
         run([runner, str(executable), str(bundle), str(files), 'classic'], logs, env,
             logs/'framebuffer-run.log', timeout=60)
+        for mode in ('stock', 'stock-upgrade'):
+            storage = build/('sdcard-'+mode)
+            storage.mkdir()
+            run([runner, str(executable), str(bundle), str(storage), mode],
+                logs, env, logs/('framebuffer-'+mode+'.log'), timeout=60)
+            installed = storage/'Inferno'
+            if not (installed/'tmp/stock-shell-proof').is_dir():
+                raise RuntimeError('The original Shell did not execute mkdir')
+            if mode == 'stock-upgrade':
+                if (installed/'dis/wm/awmpanel-terminal.dis').read_bytes() != b'Previous AWM panel':
+                    raise RuntimeError('The ARMv7 migration overwrote the previous panel')
+                if (installed/'lib/startup/cmd_line.txt').read_bytes() != b'wm/awm /dis/wm/awmpanel-terminal.dis\n':
+                    raise RuntimeError('The ARMv7 migration overwrote the previous startup file')
         return
     run([runner, str(executable), str(bundle), str(files)], logs, env,
         logs/'framebuffer-run.log', timeout=60)
@@ -404,7 +415,10 @@ def main():
                       awm_shell_history_verified=True, awm_shell_interrupt_verified=True,
                       awm_android_touch_verified=True, awm_android_mouse_verified=True,
                       awm_android_keyboard_verified=True)
-        if not classic:
+        if classic:
+            report.update(awm_stock_toolbar_verified=True, awm_stock_shell_verified=True,
+                          awm_stock_debugger_verified=True, awm_stock_upgrade_verified=True)
+        else:
             report.update(awm_files_interaction_verified=True, awm_screen_keyboard_verified=True,
                           awm_editor_verified=True, awm_files_editor_verified=True,
                           awm_editor_picker_verified=True, awm_portrait_verified=True,

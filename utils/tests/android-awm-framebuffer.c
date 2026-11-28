@@ -25,7 +25,8 @@ enum View { Vdesktop, Vmenu, Vtools, Vcalc, VcalcKeysClosed, Vcalcmoved, Vtask, 
             Vfiles, VfilesKeysClosed, Vkeys, Veditor, VeditFileMenu,
             VeditPicker, VeditConfirm, VeditSource, VeditFunctions, VeditJump,
             VfilesEditor, VfilesEditorSave, VtoolShell, VtoolProc, VtoolDebug, VtoolHelp, VhelpFromShell,
-            VportraitDesktop, VportraitFiles, VportraitKeys, VclassicCalc, VclassicHelp, VhistoryShell };
+            VportraitDesktop, VportraitFiles, VportraitKeys, VclassicCalc, VclassicHelp, VhistoryShell,
+            VstockDesktop, VstockMenu, VstockShell, VstockSystem, VstockDebugger };
 typedef struct Area Area;
 struct Area { int x0, y0, x1, y1; };
 static const IoaViewport wide_view = {{0, 0, Width, Height}, Width, Height};
@@ -397,6 +398,20 @@ editor_has_color(uint32_t color)
 static int
 visible(enum View view)
 {
+	if(view == VstockDesktop)
+		return (pixel(19, 9) == 0xeeee00 || pixel(19, 9) == 0xffee00) &&
+			pixel(600, 10) == 0xdddddd &&
+			pixel(600, 70) == Desktop;
+	if(view == VstockMenu)
+		return visible(VstockDesktop) && pixel(40, 60) == 0xdddddd && pixel(18, 56) == 0;
+	if(view == VstockShell)
+		return visible(VstockDesktop) && pixel(90, 61) == 0xffffff;
+	if(view == VstockSystem)
+		return visible(VstockDesktop) && pixel(190, 144) == 0xdddddd;
+	if(view == VstockDebugger)
+		/* The Stack and Source windows can cover the left side of Wmdeb. */
+		return pixel(525, 60) == 0x666699 && pixel(580, 60) == 0xaa2200 &&
+			pixel(580, 440) == 0xdddddd && pixel(600, 70) == Desktop;
 	if(view == Vmenu)
 		return pixel(Xsize - 2, 15) == Menu;
 	if(view == Vtools)
@@ -884,7 +899,7 @@ shell_command(const char *line)
 	key(AKEYCODE_ENTER, 0);
 }
 static void
-wait_shell_echo(void)
+wait_shell_echo(int left, int top)
 {
 	for(int attempt = 0; attempt < 120; attempt++){
 		int equal = 1, ink = 0;
@@ -892,8 +907,8 @@ wait_shell_echo(void)
 		/* Compare the argument in the command transcript to Echo's output. */
 		for(int y = 0; y < 14; y++)
 			for(int x = 0; x < 56; x++){
-				uint32_t output = pixel(x + 42, y + 78);
-				equal &= output == pixel(x + 98, y + 64);
+				uint32_t output = pixel(left + x, top + y + 14);
+				equal &= output == pixel(left + x + 56, top + y);
 				ink |= output == 0;
 			}
 		pthread_mutex_unlock(&frame_lock);
@@ -923,7 +938,7 @@ observe_tools(void *unused)
 	tap(100, 20);
 	painted = capture("awm-dev-shell.ppm", VtoolShell, painted);
 	shell_command("echo inferno");
-	wait_shell_echo();
+	wait_shell_echo(42, 64);
 	painted = capture("awm-dev-shell-echo.ppm", VtoolShell, painted);
 	blank = wait_region(VtoolShell, pwd_output, 0, 0, "recording the empty output line");
 
@@ -1092,6 +1107,29 @@ observe_history(void *variant)
 	tap(373, classic ? 55 : 52);
 	capture("shell-closed-during-job.ppm", Vdesktop, painted);
 	puts("PASS AWM Shell Ctrl+C on an asynchronous child and close during a command");
+	exit(0);
+}
+
+static void*
+observe_stock(void *unused)
+{
+	(void)unused;
+	unsigned int painted = capture("stock-desktop.ppm", VstockDesktop, 0);
+	tap(10, 10);
+	painted = capture("stock-menu.ppm", VstockMenu, painted);
+	tap(35, 167);
+	painted = capture("stock-shell.ppm", VstockShell, painted);
+	shell_command("echo inferno");
+	wait_shell_echo(41, 58);
+	painted = capture("stock-shell-echo.ppm", VstockShell, painted);
+	shell_command("mkdir /tmp/stock-shell-proof");
+	tap(10, 10);
+	painted = capture("stock-menu-again.ppm", VstockMenu, painted);
+	tap(48, 70);
+	painted = capture("stock-system.ppm", VstockSystem, painted);
+	tap(115, 143);
+	capture("stock-debugger.ppm", VstockDebugger, painted);
+	puts("PASS original AWM toolbar and menu, Shell command execution, and Wmdeb window");
 	exit(0);
 }
 
@@ -1285,8 +1323,10 @@ main(int argc, char **argv)
 	int tools = argc == 4 && strcmp(argv[3], "tools") == 0;
 	int help = argc == 4 && strcmp(argv[3], "help") == 0;
 	int classic = argc == 4 && strcmp(argv[3], "classic") == 0;
+	int stock_upgrade = argc == 4 && strcmp(argv[3], "stock-upgrade") == 0;
+	int stock = stock_upgrade || (argc == 4 && strcmp(argv[3], "stock") == 0);
 	int history = argc == 4 && (strcmp(argv[3], "history") == 0 || strcmp(argv[3], "history-classic") == 0);
-	if(argc != 3 && !portrait && !tools && !help && !classic && !history)
+	if(argc != 3 && !portrait && !tools && !help && !classic && !stock && !history)
 		return 2;
 	test_viewport();
 	test_touch();
@@ -1311,8 +1351,13 @@ main(int argc, char **argv)
 	}
 	puts("PASS shared storage denial, interrupted extraction and ready-tree reuse without assets");
 	const char *document = "/sdcard/Inferno/usr/inferno/Documents/alpha.txt";
-	const char *panel = "/sdcard/Inferno/dis/wm/awmpanel-terminal.dis";
-	const char *shell = "/sdcard/Inferno/dis/wm/awmsh-terminal.dis";
+#if defined(__arm__)
+	const char *entry = "/sdcard/Inferno/dis/wm/atoolbar.dis";
+	const char *tool = "/sdcard/Inferno/dis/wm/deb.dis";
+#else
+	const char *entry = "/sdcard/Inferno/dis/wm/awmpanel-terminal.dis";
+	const char *tool = "/sdcard/Inferno/dis/wm/awmsh-terminal.dis";
+#endif
 	const char *manual = "/sdcard/Inferno/man/1/INDEX";
 	const char *oldpanel = "/sdcard/Inferno/dis/wm/awmpanel.dis";
 	const char *keys = "/sdcard/Inferno/dis/wm/keyboard.dis";
@@ -1330,9 +1375,9 @@ main(int argc, char **argv)
 	}
 	file = fopen(document, "w");
 	if(file == NULL || fputs(local, file) < 0 || fclose(file) != 0 ||
-	   unlink(panel) != 0 || unlink(shell) != 0 || ioa_prepare_storage(NULL) != -1 ||
+	   unlink(entry) != 0 || unlink(tool) != 0 || ioa_prepare_storage(NULL) != -1 ||
 	   ioa_prepare_storage(&manager) != 0 || ioa_prepare_storage(NULL) != 0){
-		perror("Restore missing AWM panel");
+		perror("Restore missing AWM entry and tool");
 		return 2;
 	}
 	if(unlink(manual) != 0 || ioa_prepare_storage(NULL) != -1 ||
@@ -1357,13 +1402,24 @@ main(int argc, char **argv)
 	}
 	puts("PASS keyboard and new AWM panel installed beside the previous panel");
 	int history_classic = history && strcmp(argv[3], "history-classic") == 0;
-	if(history_classic){
+	if(stock_upgrade || history_classic || classic){
+		const char *command = stock_upgrade ? "wm/awm /dis/wm/awmpanel-terminal.dis\n" :
+			"-g640x480 wm/awm /dis/wm/awmpanel-terminal.dis\n";
 		file = fopen("/sdcard/Inferno/lib/startup/cmd_line.txt", "w");
-		if(file == NULL || fputs("wm/awm /dis/wm/awmpanel-jobs.dis\n", file) < 0 || fclose(file) != 0)
+		if(file == NULL || fputs(command, file) < 0 || fclose(file) != 0)
 			return 2;
-		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-jobs.dis", "w");
+	}
+	if(stock_upgrade){
+		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-terminal.dis", "w");
 		if(file == NULL || fputs(marker, file) < 0 || fclose(file) != 0)
 			return 2;
+	}else if(stock){
+		if(unlink("/sdcard/Inferno/dis/wm/awmpanel-terminal.dis") != 0 ||
+		   unlink("/sdcard/Inferno/dis/wm/awmsh-terminal.dis") != 0 ||
+		   ioa_prepare_storage(NULL) != 0){
+			fputs("Original AWM requires the compatibility panel or its Shell\n", stderr);
+			return 2;
+		}
 	}
 	input_view = wide_view;
 	if(portrait){
@@ -1383,6 +1439,8 @@ main(int argc, char **argv)
 		scenario = observe_help;
 	if(classic)
 		scenario = observe_classic;
+	if(stock)
+		scenario = observe_stock;
 	void *variant = history_classic ? argv[3] : NULL;
 	if(history)
 		scenario = observe_history;

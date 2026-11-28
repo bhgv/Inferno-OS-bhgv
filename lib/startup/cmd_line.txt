@@ -1,1 +1,1 @@
-wm/awm /dis/wm/awmpanel-terminal.dis
+wm/awm
