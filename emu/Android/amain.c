@@ -265,12 +265,17 @@ nofence(void)
 }
 
 
+#define AWMSTART "wm/awm /dis/wm/awmpanel-jobs.dis"
+
 /* Read bounded startup text and quote the root as one complete Plan 9 argument. */
 #ifndef DIS_NATIVE64_AWM_BOOT
 static char*
 loadcmdstr(char *root)
 {
-	static const char oldpanel[] = "wm/awm /dis/wm/awmpanel-keyboard.dis";
+	static const char *oldpanels[] = {
+		"wm/awm /dis/wm/awmpanel-keyboard.dis",
+		"wm/awm /dis/wm/awmpanel-history.dis",
+	};
 	char path[MAXROOT+64], command[4096];
 	size_t bytes;
 	FILE *file;
@@ -285,14 +290,16 @@ loadcmdstr(char *root)
 		fclose(file);
 		return nil;
 	}
-	command[bytes] = '\0';
 	fclose(file);
+	while(bytes > 0 && (command[bytes-1] == '\r' || command[bytes-1] == '\n'))
+		bytes--;
+	command[bytes] = '\0';
 	/* Upgrade the previous bundled default while honoring custom startup commands. */
-	if(strncmp(command, oldpanel, sizeof(oldpanel)-1) == 0 &&
-	   strspn(command+sizeof(oldpanel)-1, "\r\n") == strlen(command+sizeof(oldpanel)-1) &&
-	   snprintf(path, sizeof(path), "%s/dis/wm/awmpanel-history.dis", root) < sizeof(path) &&
-	   access(path, R_OK) == 0)
-		return smprint("-r%q -g%dx%d wm/awm /dis/wm/awmpanel-history.dis", root, Xsize, Ysize);
+	for(uint i = 0; i < nelem(oldpanels); i++)
+		if(bytes == strlen(oldpanels[i]) && strcmp(command, oldpanels[i]) == 0 &&
+		   snprintf(path, sizeof(path), "%s/dis/wm/awmpanel-jobs.dis", root) < sizeof(path) &&
+		   access(path, R_OK) == 0)
+			return smprint("-r%q -g%dx%d " AWMSTART, root, Xsize, Ysize);
 	return smprint("-r%q -g%dx%d %s", root, Xsize, Ysize, command);
 }
 #endif
@@ -337,7 +344,7 @@ amain(void)
 	}
 
 #ifdef DIS_NATIVE64_AWM_BOOT
-	opt = smprint("-r%q -g%dx%d wm/awm /dis/wm/awmpanel-history.dis", rootdir, Xsize, Ysize);
+	opt = smprint("-r%q -g%dx%d " AWMSTART, rootdir, Xsize, Ysize);
 #else
 	opt = loadcmdstr(rootdir);
 	if(opt == nil || opt[0] == '\0'){

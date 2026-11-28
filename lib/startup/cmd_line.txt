@@ -1,1 +1,1 @@
-wm/awm /dis/wm/awmpanel-history.dis
+wm/awm /dis/wm/awmpanel-jobs.dis

@@ -71,9 +71,11 @@ TARG=\
 	awmproc.dis\
 	awmsh.dis\
 	awmsh-history.dis\
+	awmsh-jobs.dis\
 	awmfiles.dis\
 	awmpanel-keyboard.dis\
 	awmpanel-history.dis\
+	awmpanel-jobs.dis\
 	atoolbar.dis\
 
 MODULES=\
@@ -123,7 +125,13 @@ awmpanel-keyboard.dis: awmpanel.dis
 awmpanel-history.dis: awmpanel.dis
 	cp awmpanel.dis $target
 
+awmpanel-jobs.dis: awmpanel.dis
+	cp awmpanel.dis $target
+
 awmsh-history.dis: awmsh.dis
+	cp awmsh.dis $target
+
+awmsh-jobs.dis: awmsh.dis
 	cp awmsh.dis $target
 
 edit.install edit.installall:V: $DISBIN/edit.dis $DISBIN/limboedit.dis

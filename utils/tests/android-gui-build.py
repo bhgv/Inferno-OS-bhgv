@@ -39,8 +39,8 @@ def stage_awm_runtime(core, app, build, mk, env, logs):
     assets = build/'assets'
     run([sys.executable, str(app/'tools/stage-inferno.py'), '--source', str(core),
          '--output', str(assets/'inferno')], app, env, logs/'stage-runtime.log')
-    for module in ('awmpanel-history', 'awmcalc', 'awmfiles', 'keyboard', 'limboedit',
-                   'edit', 'awmproc', 'awmdebug', 'awmsh-history', 'help'):
+    for module in ('awmpanel-jobs', 'awmcalc', 'awmfiles', 'keyboard', 'limboedit',
+                   'edit', 'awmproc', 'awmdebug', 'awmsh-jobs', 'help'):
         if not (assets/f'inferno/dis/wm/{module}.dis').is_file():
             raise RuntimeError(f'Missing staged AWM module {module}')
     if not (assets/'inferno/man/1/INDEX').is_file() or not (assets/'inferno/man/2/INDEX').is_file():
@@ -114,13 +114,13 @@ def test_awm_framebuffer(llvm, runner, archives, assets, app, build, env, logs, 
     run([runner, str(executable), str(bundle), str(history_home), history_scenario],
         logs, env, logs/'framebuffer-history.log', timeout=60)
     installed = history_home/'Inferno'
-    for name in ('history first', 'history-draft', 'history-touch'):
+    for name in ('history first', 'history-draft', 'history-touch', 'job-after-stop', 'job-after-interrupt'):
         if not (installed/'usr/inferno'/name).is_dir():
-            raise RuntimeError(f'Shell history and completion did not execute mkdir for {name!r}')
+            raise RuntimeError(f'Shell did not execute mkdir for {name!r}')
     if abi == 'armeabi-v7a':
-        if (installed/'dis/wm/awmpanel-keyboard.dis').read_bytes() != b'Previous AWM panel':
+        if (installed/'dis/wm/awmpanel-history.dis').read_bytes() != b'Previous AWM panel':
             raise RuntimeError('The ARMv7 migration overwrote the previous panel')
-        if (installed/'lib/startup/cmd_line.txt').read_bytes() != b'wm/awm /dis/wm/awmpanel-keyboard.dis\n':
+        if (installed/'lib/startup/cmd_line.txt').read_bytes() != b'wm/awm /dis/wm/awmpanel-history.dis\n':
             raise RuntimeError('The ARMv7 migration overwrote the previous startup file')
     files = build/'sdcard'
     files.mkdir()
@@ -400,7 +400,7 @@ def main():
         test_awm_framebuffer(llvm, runner, archives, assets, app, build, env, logs, args.abi)
         report.update(awm_started=True, awm_panel_interaction_verified=True,
                       awm_shared_storage_verified=True, awm_manual_verified=True,
-                      awm_shell_history_verified=True,
+                      awm_shell_history_verified=True, awm_shell_interrupt_verified=True,
                       awm_android_touch_verified=True, awm_android_mouse_verified=True,
                       awm_android_keyboard_verified=True)
         if not classic:

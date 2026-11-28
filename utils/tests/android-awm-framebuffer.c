@@ -5,6 +5,7 @@
 #include <android/native_window.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -1024,6 +1025,8 @@ observe_history(void *variant)
 	const int classic = variant != NULL;
 	const int entry_y = classic ? 239 : 229;
 	const Area entry = {18, entry_y-8, 242, entry_y+8};
+	const Area button = {356, entry_y-7, 383, entry_y+8};
+	const Area transcript = {10, 75, 280, 214};
 	unsigned int painted = capture("history-desktop.ppm", Vdesktop, 0);
 	tap(27, 19);
 	painted = capture("history-apps.ppm", Vmenu, painted);
@@ -1031,6 +1034,7 @@ observe_history(void *variant)
 	painted = capture("history-tools.ppm", Vtools, painted);
 	tap(100, 20);
 	painted = capture("history-shell.ppm", VhistoryShell, painted);
+	uint64_t idle = wait_region(VhistoryShell, button, 0, 0, "recording the Run button");
 
 	shell_keys("mkd");
 	key(AKEYCODE_TAB, 0);
@@ -1054,8 +1058,50 @@ observe_history(void *variant)
 	tap(333, entry_y);
 	wait_region(VhistoryShell, entry, draft, 1, "restoring the second draft by touch");
 	key(AKEYCODE_ENTER, 0);
-	capture("history-executed.ppm", VhistoryShell, painted);
+	wait_region(VhistoryShell, button, idle, 1, "finishing the recalled command");
+	painted = capture("history-executed.ppm", VhistoryShell, painted);
 	puts("PASS AWM Shell Tab completion and keyboard and touch history with draft restoration");
+
+	shell_command("sleep 30");
+	wait_region(VhistoryShell, button, idle, 0, "displaying Stop for a running command");
+	tap(369, entry_y);
+	wait_region(VhistoryShell, button, idle, 1, "stopping sleep and returning to Run");
+	shell_command("mkdir job-after-stop");
+	wait_region(VhistoryShell, button, idle, 1, "running another command after Stop");
+
+	/* Keep the writer open so the asynchronous Stream child cannot finish by itself. */
+	char fifo[4096];
+	if(snprintf(fifo, sizeof(fifo), "%s/Inferno/tmp/shell-job", sdcard) >= sizeof(fifo) ||
+	   mkfifo(fifo, 0600) != 0){
+		perror("Create the source for asynchronous Stream");
+		exit(2);
+	}
+	int fd = open(fifo, O_RDWR | O_NONBLOCK);
+	if(fd < 0){
+		perror("Open the source for asynchronous Stream");
+		exit(2);
+	}
+	shell_command("stream -a -b8 /tmp/shell-job");
+	wait_region(VhistoryShell, button, idle, 0, "keeping Stop active while asynchronous Stream runs");
+	uint64_t before = wait_region(VhistoryShell, transcript, 0, 0, "recording the Stream transcript");
+	const char chunk[] = "stream child is running\n";
+	if(write(fd, chunk, sizeof(chunk)-1) != sizeof(chunk)-1){
+		perror("Feed asynchronous Stream");
+		exit(2);
+	}
+	wait_region(VhistoryShell, transcript, before, 0, "receiving actual output from the Stream child");
+	key(AKEYCODE_C, AMETA_CTRL_ON);
+	capture("shell-key-interrupt.ppm", VhistoryShell, 0);
+	wait_region(VhistoryShell, button, idle, 1, "interrupting the asynchronous Stream child with Ctrl+C");
+	close(fd);
+	shell_command("mkdir job-after-interrupt");
+	wait_region(VhistoryShell, button, idle, 1, "running a command after Ctrl+C");
+
+	shell_command("sleep 30");
+	wait_region(VhistoryShell, button, idle, 0, "displaying Stop before closing Shell");
+	tap(373, classic ? 55 : 52);
+	capture("shell-closed-during-job.ppm", Vdesktop, painted);
+	puts("PASS AWM Shell Stop, Ctrl+C on an asynchronous child, and close during a command");
 	exit(0);
 }
 
@@ -1275,8 +1321,8 @@ main(int argc, char **argv)
 	}
 	puts("PASS shared storage denial, interrupted extraction and ready-tree reuse without assets");
 	const char *document = "/sdcard/Inferno/usr/inferno/Documents/alpha.txt";
-	const char *panel = "/sdcard/Inferno/dis/wm/awmpanel-history.dis";
-	const char *shell = "/sdcard/Inferno/dis/wm/awmsh-history.dis";
+	const char *panel = "/sdcard/Inferno/dis/wm/awmpanel-jobs.dis";
+	const char *shell = "/sdcard/Inferno/dis/wm/awmsh-jobs.dis";
 	const char *manual = "/sdcard/Inferno/man/1/INDEX";
 	const char *oldpanel = "/sdcard/Inferno/dis/wm/awmpanel.dis";
 	const char *keys = "/sdcard/Inferno/dis/wm/keyboard.dis";
@@ -1323,9 +1369,9 @@ main(int argc, char **argv)
 	int history_classic = history && strcmp(argv[3], "history-classic") == 0;
 	if(history_classic){
 		file = fopen("/sdcard/Inferno/lib/startup/cmd_line.txt", "w");
-		if(file == NULL || fputs("wm/awm /dis/wm/awmpanel-keyboard.dis\n", file) < 0 || fclose(file) != 0)
+		if(file == NULL || fputs("wm/awm /dis/wm/awmpanel-history.dis\n", file) < 0 || fclose(file) != 0)
 			return 2;
-		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-keyboard.dis", "w");
+		file = fopen("/sdcard/Inferno/dis/wm/awmpanel-history.dis", "w");
 		if(file == NULL || fputs(marker, file) < 0 || fclose(file) != 0)
 			return 2;
 	}

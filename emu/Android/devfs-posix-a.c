@@ -444,6 +444,7 @@ fsclose(Chan *c)
 static long
 fsread(Chan *c, void *va, long n, vlong offset)
 {
+	int err;
 	long r;
 
 	if(c->qid.type & QTDIR){
@@ -456,16 +457,26 @@ fsread(Chan *c, void *va, long n, vlong offset)
 		poperror();
 		qunlock(&FS(c)->oq);
 	}else{
+		/* Let an Inferno interrupt wake a thread blocked in Android file I/O. */
 		if(!FS(c)->issocket){
+			osenter();
 			r = pread(FS(c)->fd, va, n, offset);
+			err = errno;
+			osleave();
 			if(r >= 0)
 				return r;
-			if(errno != ESPIPE && errno != EPIPE)
+			errno = err;
+			if(err != ESPIPE && err != EPIPE)
 				oserror();
 		}
+		osenter();
 		r = read(FS(c)->fd, va, n);
-		if(r < 0)
+		err = errno;
+		osleave();
+		if(r < 0){
+			errno = err;
 			oserror();
+		}
 	}
 	return r;
 }
@@ -473,18 +484,28 @@ fsread(Chan *c, void *va, long n, vlong offset)
 static long
 fswrite(Chan *c, void *va, long n, vlong offset)
 {
+	int err;
 	long r;
 
 	if(!FS(c)->issocket){
+		osenter();
 		r = pwrite(FS(c)->fd, va, n, offset);
+		err = errno;
+		osleave();
 		if(r >= 0)
 			return r;
-		if(errno != ESPIPE && errno != EPIPE)
+		errno = err;
+		if(err != ESPIPE && err != EPIPE)
 			oserror();
 	}
+	osenter();
 	r = write(FS(c)->fd, va, n);
-	if(r < 0)
+	err = errno;
+	osleave();
+	if(r < 0){
+		errno = err;
 		oserror();
+	}
 	return r;
 }
 

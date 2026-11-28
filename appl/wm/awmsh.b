@@ -20,6 +20,7 @@ Awmsh: module
 
 Historysize: con 32;
 Shellcommands: con "cd clear exit help ls " + Awmcommands;
+Nointerrupt, Pendinginterrupt, Interrupted: con iota;
 
 init(ctxt: ref Draw->Context, nil: list of string)
 {
@@ -46,7 +47,12 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	wreq := top.wreq;
 	output := chan of string;
 	done := chan[1] of string;
+	started := chan of int;
+	release: chan of int;
+	control: ref Sys->FD;
 	running := 0;
+	stopping := Nointerrupt;
+	closing := 0;
 	history := array[Historysize] of string;
 	next := 0;
 	count := 0;
@@ -57,18 +63,50 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		if(p != nil)
 			tk->pointer(top, *p);
 	key := <-wm.kbd =>
-		tk->keyboard(top, key);
+		if(key == 3 && running){
+			if(stopping == Nointerrupt)
+				stopping = interrupt(top, control);
+		}else if(!closing)
+			tk->keyboard(top, key);
 	s := <-wm.ctl or s = <-wreq or s = <-title =>
-		if(s != nil)
+		if(s == "exit"){
+			if(!running)
+				return;
+			closing = 1;
+			if(stopping == Nointerrupt)
+				stopping = interrupt(top, control);
+		}else if(s != nil)
 			tkclient->wmctl(top, s);
+	pid := <-started =>
+		path := "/prog/" + string pid + "/ctl";
+		control = sys->open(path, Sys->OWRITE);
+		if(control != nil){
+			if(stopping == Pendinginterrupt)
+				stopping = interrupt(top, control);
+			if(!closing && stopping == Nointerrupt)
+				cmd(top, ".input.go configure -state normal; update");
+		}
 	chunk := <-output =>
 		append(top, chunk);
 	finished := <-done =>
+		release <-= 1;
+		release = nil;
+		control = nil;
+		if(closing)
+			return;
 		running = 0;
-		if(finished != nil)
+		if(stopping == Interrupted)
+			append(top, "Interrupted.\n");
+		else if(finished != nil)
 			append(top, finished);
-		cmd(top, ".input.line configure -state normal; .input.go configure -state normal; focus .input.line; update");
+		stopping = Nointerrupt;
+		cmd(top, ".input.line configure -state normal; " +
+			".input.go configure -text Run -state normal -command {send shell run}; focus .input.line; update");
 	a := <-action =>
+		if(a == "stop" && running && stopping == Nointerrupt){
+			stopping = interrupt(top, control);
+			break;
+		}
 		if(running)
 			break;
 		if(a == "complete"){
@@ -126,8 +164,10 @@ init(ctxt: ref Draw->Context, nil: list of string)
 			cmd(top, ".view.t configure -state normal; .view.t delete 1.0 end; .view.t configure -state disabled; update");
 			break;
 		}
-		if(builtin == "exit")
+		if(builtin == "exit"){
 			tkclient->wmctl(top, "exit");
+			return;
+		}
 		if(builtin == "help"){
 			if(tl args != nil)
 				spawn manual(ctxt, args);
@@ -135,6 +175,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 				usage := "Built in: cd [dir], ls [dir], clear, help [topic], exit\n" +
 					"Inferno commands: " + Awmcommands + "\n" +
 					"Tab completes a command name. Up/Down and < > recall commands.\n" +
+					"Stop or Ctrl+C interrupts the running command.\n" +
 					"Use single quotes around arguments with spaces.\n";
 				append(top, usage);
 			}
@@ -149,9 +190,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		reader := pipes[0];
 		writer := pipes[1];
 		status := chan[1] of string;
+		release = chan[1] of int;
 		running = 1;
-		cmd(top, ".input.line configure -state disabled; .input.go configure -state disabled; update");
-		spawn execute(ctxt, args, writer, status);
+		cmd(top, ".input.line configure -state disabled; " +
+			".input.go configure -text Stop -state disabled -command {send shell stop}; update");
+		spawn supervise(ctxt, args, writer, started, release, status);
 		spawn display(reader, output, status, done);
 		pipes = nil;
 		writer = nil;
@@ -236,6 +279,35 @@ complete(top: ref Tk->Toplevel)
 		listing := choices + "\n";
 		append(top, listing);
 	}
+}
+
+interrupt(top: ref Tk->Toplevel, control: ref Sys->FD): int
+{
+	if(control == nil)
+		return Pendinginterrupt;
+	request := array of byte "killgrp";
+	if(sys->write(control, request, len request) != len request){
+		err := sys->sprint("Stop: %r\n");
+		append(top, err);
+		return Nointerrupt;
+	}
+	cmd(top, ".input.go configure -state disabled; update");
+	return Interrupted;
+}
+
+supervise(ctxt: ref Draw->Context, args: list of string, writer: ref Sys->FD,
+	started, release: chan of int, status: chan of string)
+{
+	pid := sys->pctl(Sys->NEWPGRP, nil);
+	if(pid < 0){
+		status <-= "Cannot create command group\n";
+		return;
+	}
+	started <-= pid;
+	spawn execute(ctxt, args, writer, status);
+	# Keep a process group leader available until the Shell drains the output.
+	writer = nil;
+	<-release;
 }
 
 execute(ctxt: ref Draw->Context, args: list of string, writer: ref Sys->FD, done: chan of string)
