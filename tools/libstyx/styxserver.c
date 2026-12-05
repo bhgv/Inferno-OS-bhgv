@@ -106,6 +106,8 @@ styxdebug()
 	Debug = 1;
 }
 
+#include "message-size.c"
+
 static Client *
 newclient(Styxserver *server, int fd)
 {
@@ -118,7 +120,7 @@ newclient(Styxserver *server, int fd)
 	c->nread = 0;
 	c->nc = 0;
 	c->state = 0;
-	c->msize = MSGMAX;
+	c->msize = styxmessageceiling(server);
 	c->versioned = -1;
 	c->fids = nil;
 	c->uname = strdup(eve);
@@ -150,6 +152,7 @@ freeclient(Client *c)
 			*p = c->next;
 			free(c->uname);
 			free(c->aname);
+			free(c->large);
 			if(server->curc == c)
 				server->curc = nil;
 			styxfree(c);
@@ -165,7 +168,7 @@ nbread(Client *c, int nr)
 	if(c->state&CDISC)
 		return -1;
 	do
-		nb = styxrecv(c->server, c->fd, c->msg + c->nread, nr, 0);
+		nb = styxrecv(c->server, c->fd, styxmessageinput(c) + c->nread, nr, 0);
 	while(nb < 0 && errno == EINTR);
 	if(nb <= 0){
 		c->nread = 0;
@@ -181,30 +184,32 @@ static int
 rd(Client *c, Fcall *r)
 {
 	u32int n;
+	char *msg = styxmessageinput(c);
+	uint capacity = styxmessagecapacity(c);
 
 	if(c->nc > 0){
 		if(c->nc > c->nread)
 			goto Bad;
 		c->nread -= c->nc;
-		memmove(c->msg, c->msg+c->nc, c->nread);
+		memmove(msg, msg+c->nc, c->nread);
 		c->nc = 0;
 	}
 	if(c->state&CRECV){
 		c->state &= ~CRECV;
-		if(nbread(c, MSGMAX-c->nread) != 0)
+		if(nbread(c, capacity-c->nread) != 0)
 			goto Bad;
 	}
 	c->state &= ~CNREAD;
 	if(c->nread < BIT32SZ)
 		return 0;
-	n = GBIT32((uchar*)c->msg);
-	if(n < 7 || n > MSGMAX)
+	n = GBIT32((uchar*)msg);
+	if(n < 7 || n > capacity || n > styxmessageceiling(c->server))
 		goto Bad;
-	if(c->nread >= 5 && c->msg[4] != Tversion && c->msize != 0 && n > c->msize)
+	if(c->nread >= 5 && msg[4] != Tversion && c->msize != 0 && n > c->msize)
 		goto Bad;
 	if(c->nread < n)
 		return 0;
-	c->nc = convM2S((uchar*)c->msg, n, r);
+	c->nc = convM2S((uchar*)msg, n, r);
 	if(c->nc != n)
 		goto Bad;
 	if(c->nread > n)
@@ -221,13 +226,15 @@ static int
 wr(Client *c, Fcall *r)
 {
 	int n, sent, m;
-	char buf[MSGMAX];
+	char small[MSGMAX];
+	char *buf = c->large ? c->large + 2U * c->largecap : small;
+	uint capacity = styxmessagecapacity(c);
 
-	n = convS2M(r, (uchar*)buf, sizeof(buf));
+	n = convS2M(r, (uchar*)buf, capacity);
 	if(n > (c->msize != 0 ? c->msize : MSGMAX)){
 		r->type = Rerror;
 		r->ename = "reply exceeds negotiated msize";
-		n = convS2M(r, (uchar*)buf, sizeof(buf));
+		n = convS2M(r, (uchar*)buf, capacity);
 	}
 	if(n <= 0)
 		goto Bad;
@@ -686,6 +693,8 @@ dispatch(Client *c)
 	int i, open, mode, isdir;
 	long dircount;
 	ulong count;
+	uint statcap, messagesize;
+	int versioned;
 	char ebuf[EMSGLEN];
 	Walkqid *wq;
 	Styxfile *file;
@@ -863,8 +872,8 @@ dispatch(Client *c)
 			wr(c, &f);
 			break;
 		}
-		if(f.count > sizeof(c->data)-IOHDRSZ)
-			f.count = sizeof(c->data)-IOHDRSZ;
+		if(f.count > styxmessagecapacity(c)-IOHDRSZ)
+			f.count = styxmessagecapacity(c)-IOHDRSZ;
 		if(c->msize != 0 && f.count > c->msize-IOHDRSZ)
 			f.count = c->msize-IOHDRSZ;
 		count = f.count;
@@ -879,7 +888,7 @@ dispatch(Client *c)
 			if(f.offset != fp->offset)
 				f.ename = "invalid directory offset";
 			else{
-				dircount = devdirread(fp, file, c->data, f.count);
+				dircount = devdirread(fp, file, styxmessagedata(c), f.count);
 				if(dircount < 0)
 					f.ename = "directory entry exceeds read capacity";
 				else{
@@ -898,12 +907,12 @@ dispatch(Client *c)
 			if(count > f.count){
 				f.type = Rerror;
 				f.ename = "invalid read count";
-			}else if(isdir && !validdir(c->data, count)){
+			}else if(isdir && !validdir(styxmessagedata(c), count)){
 				f.type = Rerror;
 				f.ename = "invalid directory records";
 			}else{
 				f.count = count;
-				f.data = c->data;
+				f.data = styxmessagedata(c);
 			}
 		}
 		wr(c, &f);
@@ -968,15 +977,16 @@ dispatch(Client *c)
 		if(Debug)
 			fprint(2, "Tstat %d qid=%llx\n", f.fid, fp->qid.path);
 		memset(&dir, 0, sizeof(dir));
-		f.stat = styxmalloc(MAXSTAT);
+		statcap = c->msize != 0 && c->msize-9 < MAXSTAT ? c->msize-9 : MAXSTAT;
+		f.stat = styxmalloc(statcap);
 		f.ename = "stat error";
 		if(ops->stat == nil && file != nil){
 			f.type = Rstat;
-			f.nstat = convD2M(&file->d, f.stat, c->msize != 0 ? c->msize-9 : MAXSTAT);
+			f.nstat = convD2M(&file->d, f.stat, statcap);
 		}
 		else if(ops->stat && (f.ename = ops->stat(fp->qid, &dir)) == nil){
 			f.type = Rstat;
-			f.nstat = convD2M(&dir, f.stat, c->msize != 0 ? c->msize-9 : MAXSTAT);
+			f.nstat = convD2M(&dir, f.stat, statcap);
 		}
 		else
 			f.type = Rerror;
@@ -992,7 +1002,7 @@ dispatch(Client *c)
 			fprint(2, "Twstat %d\n", f.fid);
 		f.ename = Eperm;
 		memset(&dir, 0, sizeof(dir));
-		if(f.nstat < STATFIXLEN || convM2D(f.stat, f.nstat, &dir, strs) != f.nstat){
+		if(f.nstat < STATFIXLEN || f.nstat > MAXSTAT || convM2D(f.stat, f.nstat, &dir, strs) != f.nstat){
 			f.type = Rerror;
 			f.ename = "invalid stat record";
 			wr(c, &f);
@@ -1009,18 +1019,28 @@ dispatch(Client *c)
 		wr(c, &f);
 		break;
 	case	Tversion:
-		if(f.tag != NOTAG || f.msize < 256){
+		if(f.tag != NOTAG || f.msize < STYX_MIN_MSIZE){
 			f.type = Rerror;
 			f.ename = "invalid version tag or msize below 256";
+			wr(c, &f);
+			break;
+		}
+		messagesize = styxmessageceiling(c->server);
+		if(f.msize < messagesize)
+			messagesize = f.msize;
+		versioned = strcmp(f.version, VERSION9P) == 0 ||
+			strncmp(f.version, VERSION9P".", 7) == 0 ? 1 : -1;
+		if(versioned > 0 && !styxmessagegrow(c, messagesize)){
+			f.type = Rerror;
+			f.ename = Enomem;
 			wr(c, &f);
 			break;
 		}
 		cancelattach(c);
 		cancelreads(c, nil);
 		deletefids(c);
-		c->msize = f.msize > MSGMAX ? MSGMAX : f.msize;
-		c->versioned = strcmp(f.version, VERSION9P) == 0 ||
-			strncmp(f.version, VERSION9P".", 7) == 0 ? 1 : -1;
+		c->msize = messagesize;
+		c->versioned = versioned;
 		f.msize = c->msize;
 		f.version = c->versioned > 0 ? VERSION9P : "unknown";
 		f.type = Rversion;
@@ -1101,6 +1121,7 @@ styxinit(Styxserver *server, Styxops *ops, char *port, int perm, int needfile)
 		perm = 0555;
 	server->ops = ops;
 	server->connfd = -1;
+	server->maxmsize = 0;
 	server->priv = nil;
 	server->curc = nil;
 	server->clients = nil;

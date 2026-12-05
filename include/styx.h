@@ -87,6 +87,8 @@ struct	Fcall
 #define	NOTAG		(ushort)~0U	/* Dummy tag */
 #define	NOFID		(u32int)~0U	/* Dummy fid */
 #define	IOHDRSZ		24	/* ample room for Twrite/Rread header (iounit) */
+#define STYX_MIN_MSIZE 256U /* Minimum admitted complete 9P message size in bytes. */
+#define STYX_MAX_MSIZE (8U * 1024U * 1024U) /* Largest configurable complete message, including headers. */
 
 enum
 {

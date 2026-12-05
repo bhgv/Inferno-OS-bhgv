@@ -257,7 +257,7 @@ static int callbackdata(Client *client, Fid *fid, Fcall *call, ulong *count, int
     client->reading = &stage;
     if (operation == Tread)
     {
-        call->ename = client->server->ops->read(fid->qid, client->data, count, call->offset);
+        call->ename = client->server->ops->read(fid->qid, styxmessagedata(client), count, call->offset);
     }
     else
     {

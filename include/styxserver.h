@@ -33,6 +33,7 @@ struct Styxserver
 	Styxfile *root;
 	Styxfile **ftab;
 	void	*priv;	/* private */
+	uint	maxmsize; /* Local ceiling selected before accepting clients. */
 };
 
 struct Client
@@ -44,6 +45,8 @@ struct Client
 	uint		nread;		/* valid bytes in msg (including nc)*/
 	int		nc;			/* bytes consumed from front of msg by convM2S */
 	char	data[MSGMAX];	/* Tread/Rread data */
+	char	*large;		/* Owned larger wire input, read payload and encoded reply. */
+	uint	largecap;	/* Capacity of each of those three buffers, in bytes. */
 	int		state;
 	uint		msize;	/* negotiated full-message bound */
 	int		versioned;	/* negative rejects unsupported sessions */
@@ -91,6 +94,12 @@ char *styxinit(Styxserver *server, Styxops *ops, char *port, int perm, int needf
 char *styxwait(Styxserver *server);
 char *styxprocess(Styxserver *server);
 char *styxend(Styxserver *server);
+
+/* EN: Set the complete-message ceiling in bytes on the server owner before
+ * accepting any client. Return 1 on success. Invalid input leaves it unchanged.
+ * RU: Задать предел сообщения в байтах у владельца до приёма клиентов.
+ * Вернуть 1 при успехе. При ошибке сохранить прежнее значение. */
+int styxsetmsize(Styxserver *server, uint ceiling);
 
 Client *styxclient(Styxserver *server);
 
