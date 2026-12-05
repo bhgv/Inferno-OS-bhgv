@@ -1,6 +1,6 @@
 # styxsetmsize
 
-[Русский](MSIZE.ru.md) · [Declaration](../../include/styxserver.h)
+[Русский](MSIZE.ru.md) · [Declaration](../../include/styxserver.h) · [Build-time limits](../../include/styxmsize.h)
 
 ```c
 int styxsetmsize(Styxserver *server, uint ceiling);

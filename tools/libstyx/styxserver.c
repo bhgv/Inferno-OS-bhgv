@@ -1021,7 +1021,8 @@ dispatch(Client *c)
 	case	Tversion:
 		if(f.tag != NOTAG || f.msize < STYX_MIN_MSIZE){
 			f.type = Rerror;
-			f.ename = "invalid version tag or msize below 256";
+			snprint(ebuf, sizeof(ebuf), "invalid version tag or msize below %ud", STYX_MIN_MSIZE);
+			f.ename = ebuf;
 			wr(c, &f);
 			break;
 		}
